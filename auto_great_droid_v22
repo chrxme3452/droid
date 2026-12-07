@@ -1,4 +1,4 @@
-=====================================================================
+-- =====================================================================
 --  INSTALLER V21 - AUTO GREAT DROID
 --  1) controlla che lo script compili (mostra l'errore VERO se non va)
 --  2) lo salva in "workspace" come AutoGreatDroid.lua e verifica la lettura
@@ -3817,29 +3817,39 @@ end
 local function fail(message)
     warn("[Installer] " .. message)
     notify(message)
-    if type(setclipboard) == "function" then
-        pcall(setclipboard, message)
-    end
+    pcall(function() if type(setclipboard) == "function" then setclipboard(message) end end)
 end
 
-local compile = loadstring or load
-if type(compile) ~= "function" then
+-- Controlla funzioni disponibili
+local hasLoadstring = type(loadstring) == "function" or type(load) == "function"
+local hasWritefile = type(writefile) == "function"
+local hasReadfile = type(readfile) == "function"
+local hasDebug = type(debug) == "table" and type(debug.traceback) == "function"
+
+if not hasLoadstring then
     fail("Il tuo executor non supporta loadstring: lo script non puo' partire.")
     return
 end
 
+local compile = loadstring or load
+
 -- 1) il codice deve compilare PRIMA di essere salvato
 local chunk, compileError = compile(SOURCE, "=AutoGreatDroid")
 if not chunk then
-    fail("ERRORE DI COMPILAZIONE: " .. tostring(compileError))
+    local errMsg = "ERRORE DI COMPILAZIONE: " .. tostring(compileError)
+    -- Se l'errore è per script troppo grande, suggerisci workaround
+    if string.find(tostring(compileError), "too large") or string.find(tostring(compileError), "size") then
+        errMsg = errMsg .. "\n\nScript troppo grande per Delta. Prova:\n1. Esegui direttamente il file salvato (AutoGreatDroid.lua)\n2. Usa un executor che supporta script grandi (Solara, Codex, etc.)"
+    end
+    fail(errMsg)
     return
 end
 
--- 2) salvataggio e verifica di rilettura
-if type(writefile) == "function" and type(readfile) == "function" then
+-- 2) salvataggio e verifica di rilettura (opzionale)
+if hasWritefile and hasReadfile then
     local saved, saveError = pcall(writefile, FILE_NAME, SOURCE)
     if not saved then
-        fail("Errore nel salvataggio: " .. tostring(saveError))
+        notify("Avviso: errore nel salvataggio: " .. tostring(saveError) .. " (continua comunque)")
     else
         local readOk, back = pcall(readfile, FILE_NAME)
         if readOk and type(back) == "string" and #back == #SOURCE then
@@ -3850,18 +3860,23 @@ if type(writefile) == "function" and type(readfile) == "function" then
         end
     end
 else
-    notify("Il tuo executor non supporta writefile/readfile: salto il salvataggio.")
+    notify("Executor senza writefile/readfile: salto il salvataggio su file.")
 end
 
 -- 3) avvio
 if RUN_NOW then
-    local ok, err = xpcall(chunk, function(e)
-        if debug and debug.traceback then
+    local ok, err
+    if hasDebug then
+        ok, err = xpcall(chunk, function(e)
             return debug.traceback(tostring(e), 2)
-        end
-        return tostring(e)
-    end)
+        end)
+    else
+        ok, err = pcall(chunk)
+        if not ok then err = tostring(err) end
+    end
     if not ok then
         fail("Errore all'avvio: " .. tostring(err))
+    else
+        notify("Script avviato correttamente!")
     end
 end
