@@ -207,7 +207,103 @@ local StuckCfg = {
     uiSince = nil, leaveLog = "nessun tentativo di uscita finora",
 }
 local UiHelpers = {}
+-- Funzione per trovare il pulsante Leave (dinamica)
+local function findLeaveButton()
+    local roots = {}
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if pg then table.insert(roots, pg) end
+    if CoreGui then table.insert(roots, CoreGui) end
 
+    for _, root in ipairs(roots) do
+        for _, obj in ipairs(root:GetDescendants()) do
+            if obj:IsA("GuiButton") and obj.Visible then
+                local text = ""
+                if obj:IsA("TextButton") then
+                    text = obj.Text
+                else
+                    local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
+                    if lbl then text = lbl.Text end
+                end
+                local lowerText = string.lower(text)
+                local lowerName = string.lower(obj.Name)
+
+                if string.find(lowerText, "leave", 1, true) or string.find(lowerName, "leave", 1, true)
+                or string.find(lowerText, "exit", 1, true) or string.find(lowerName, "exit", 1, true) then
+                    return obj
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Funzione tryLeave con click fisico alle coordinate del Confirm
+local function tryLeave()
+    local leaveButton = findLeaveButton()
+    if not leaveButton then
+        StuckCfg.leaveLog = "Leave NON trovato"
+        warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
+        return false
+    end
+
+    -- 1. Clicca il pulsante Leave
+    local clicked = false
+    if type(firesignal) == "function" then
+        pcall(function() firesignal(leaveButton.MouseButton1Click) end)
+        clicked = true
+    end
+    if not clicked and VirtualInputManager then
+        pcall(function()
+            local p = leaveButton.AbsolutePosition
+            local s = leaveButton.AbsoluteSize
+            local sg = leaveButton:FindFirstAncestorWhichIsA("ScreenGui")
+            local inset = (sg and sg.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
+            local x, y = p.X + s.X / 2, p.Y + s.Y / 2 + inset
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+            task.wait(0.05)
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end)
+    end
+
+    -- 2. Aspetta che il popup si apra
+    task.wait(1.5)
+    StuckCfg.leaveLog = "Popup aperto. Simulo il click sul Confirm..."
+    
+    -- 3. Calcola la posizione del pulsante verde "Confirm" (in basso a sinistra rispetto al centro)
+    local camera = workspace.CurrentCamera
+    local size = camera and camera.ViewportSize or Vector2.new(1000, 600)
+    local confirmX = size.X / 2 - 90
+    local confirmY = size.Y / 2 + 120
+
+    -- 4. Clicca fisicamente
+    if VirtualUser then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(Vector2.new(confirmX, confirmY))
+            task.wait(0.1)
+            VirtualUser:ClickButton1(Vector2.new(confirmX, confirmY))
+        end)
+    elseif VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(confirmX, confirmY, 0, true, game, 0)
+            task.wait(0.1)
+            VirtualInputManager:SendMouseButtonEvent(confirmX, confirmY, 0, false, game, 0)
+        end)
+    end
+
+    -- 5. Verifica uscita
+    for _ = 1, 10 do
+        task.wait(0.5)
+        if UiHelpers.windowOpen and UiHelpers.windowOpen() then
+            StuckCfg.leaveLog = "Uscita confermata!"
+            warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
+            return true
+        end
+    end
+    
+    StuckCfg.leaveLog = "Click inviato, ma l'uscita non è stata rilevata."
+    return false
+end
 do
     local ok, version = pcall(function() return tostring(game.PlaceVersion) end)
     EquipCfg.version = ok and version or "?"
