@@ -1782,7 +1782,89 @@ local function tryLeave()
     StuckCfg.leaveLog = "Click inviato, ma l'uscita non è stata rilevata."
     return false
 end
+-- Watchdog Anti-Blocco
+task.spawn(function()
+    while Alive do
+        pcall(function()
+            if not StuckCfg.On then return end
+            
+            local now = os.clock()
+            local boss = getAtomMax()
+            local bossRoot = boss and boss:FindFirstChild("HumanoidRootPart")
+            local bossHum = boss and boss:FindFirstChildOfClass("Humanoid")
+            local aliveBoss = bossHum and bossHum.Health > 0
+            local progress = false
 
+            if boss and bossRoot and aliveBoss then
+                if not StuckCfg.lastBossPos then
+                    StuckCfg.lastBossPos = bossRoot.Position
+                    StuckCfg.lastBossSeen = now
+                    progress = true
+                elseif (bossRoot.Position - StuckCfg.lastBossPos).Magnitude > 5 then
+                    StuckCfg.lastBossPos = bossRoot.Position
+                    StuckCfg.lastBossSeen = now
+                    progress = true
+                end
+            end
+            
+            if Stats.laps > (StuckCfg.lastLaps or 0) then
+                StuckCfg.lastLaps = Stats.laps
+                progress = true
+            end
+            
+            if Bubble.active and Bubble.mobCount > 0 then progress = true end
+
+            local inDungeon = (workspace:FindFirstChild("Dungeon") ~= nil)
+            local leaveBtn = findLeaveButton()
+            if leaveBtn then inDungeon = true end
+
+            if progress or not inDungeon then
+                StuckCfg.lastProgress = now
+                if StuckCfg.level > 0 then
+                    StuckCfg.level = 0
+                    StuckCfg.statusText = inDungeon and "Anti-blocco: progresso ripreso" or "Anti-blocco: in hub"
+                end
+            else
+                local idle = now - StuckCfg.lastProgress
+                if StuckCfg.level < 1 and idle >= StuckCfg.Level1 then
+                    StuckCfg.level = 1
+                    StuckCfg.statusText = string.format("Livello 1 (%ds): cerco il boss", math.floor(idle))
+                end
+                if StuckCfg.level < 2 and idle >= StuckCfg.Level2 and StuckCfg.AllowLeave then
+                    StuckCfg.level = 2
+                    StuckCfg.statusText = string.format("Livello 2 (%ds): provo Leave", math.floor(idle))
+                    task.spawn(function() pcall(tryLeave) end)
+                end
+                if StuckCfg.level < 3 and idle >= StuckCfg.Level3 and StuckCfg.AllowRejoin then
+                    StuckCfg.level = 3
+                    StuckCfg.episodes = StuckCfg.episodes + 1
+                    StuckCfg.statusText = string.format("Livello 3 (%ds): rientro", math.floor(idle))
+                    -- Salva stato e rientra (se hai il sistema di rejoin)
+                    if GENV.__AutoGreatDroid_saveState then pcall(GENV.__AutoGreatDroid_saveState) end
+                    -- Opzionale: TeleportService:Teleport(game.PlaceId, LocalPlayer)
+                end
+            end
+            
+            if FarmStuckLabel then FarmStuckLabel:Set(StuckCfg.statusText) end
+        end)
+        task.wait(1)
+    end
+end)
+FarmTab:CreateToggle({
+    Name = "Anti-blocco automatico",
+    CurrentValue = false,
+    Flag = "AutoAntiStuck",
+    Callback = function(Value)
+        StuckCfg.On = Value
+        if Value then
+            StuckCfg.lastProgress = os.clock()
+            StuckCfg.level = 0
+            StuckCfg.statusText = "Anti-blocco: attivo"
+        else
+            StuckCfg.statusText = "Anti-blocco: spento"
+        end
+    end,
+})
 do
     FarmTab:CreateSection("Anti-blocco")
 
