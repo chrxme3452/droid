@@ -1621,11 +1621,12 @@ end
 local function tryLeave()
     local leaveButton = findLeaveButton()
     if not leaveButton then
-        StuckCfg.leaveLog = "Leave NON trovato (sei in hub o UI cambiata?)"
+        StuckCfg.leaveLog = "Leave NON trovato (sei in hub?)"
         warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
         return false
     end
 
+    -- Clicca il pulsante Leave
     local clicked = false
     if type(firesignal) == "function" then
         pcall(function() firesignal(leaveButton.MouseButton1Click) end)
@@ -1649,49 +1650,61 @@ local function tryLeave()
         StuckCfg.leaveLog = "nessun metodo di click ha funzionato su Leave"
         return false
     end
-    
-    task.wait(0.6)
+
+    -- ASPETTA IL POPUP E CLICCA "CONFIRM"
     local confirm = nil
-    if StuckCfg.confirmPath ~= "" then
-        local ok, node = pcall(function()
-            local n = LocalPlayer
-            for part in string.gmatch(StuckCfg.confirmPath, "[^%.]+") do
-                if part == "Players" or part == "LocalPlayer" or part == LocalPlayer.Name then
-                    n = LocalPlayer
-                else
-                    local next_node = n and n:FindFirstChild(part)
-                    if not next_node then return nil end
-                    n = next_node
+    for i = 1, 30 do
+        task.wait(0.1)
+        
+        local roots = {}
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if pg then table.insert(roots, pg) end
+        if CoreGui then table.insert(roots, CoreGui) end
+
+        for _, root in ipairs(roots) do
+            for _, obj in ipairs(root:GetDescendants()) do
+                if obj:IsA("GuiButton") and obj.Visible then
+                    local text = ""
+                    if obj:IsA("TextButton") then 
+                        text = obj.Text
+                    else
+                        local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
+                        if lbl then text = lbl.Text end
+                    end
+                    
+                    -- Cerca esattamente "Confirm"
+                    if string.find(string.lower(text), "confirm", 1, true) then
+                        -- Assicurati che non sia il pulsante Leave originale
+                        if obj ~= leaveButton then
+                            confirm = obj
+                            break
+                        end
+                    end
                 end
             end
-            return n
-        end)
-        if ok and node then
-            local b = node
-            while b and not b:IsA("GuiButton") do b = b.Parent end
-            confirm = b
+            if confirm then break end
         end
+        if confirm then break end
     end
-    if not confirm then
-        confirm = findConfirmButton(StuckCfg.confirmText)
-    end
-    
+
     if confirm then
         if UiHelpers.click then pcall(UiHelpers.click, confirm) end
-        StuckCfg.leaveLog = "Leave + conferma cliccati"
+        StuckCfg.leaveLog = "Leave + Confirm cliccati con successo"
         warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
     else
-        StuckCfg.leaveLog = "Leave cliccato, conferma NON trovata"
+        StuckCfg.leaveLog = "Leave cliccato, ma Confirm NON trovato dopo 3s"
+        warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
     end
-    
+
+    -- Aspetta di essere effettivamente uscito
     for _ = 1, 20 do
         task.wait(0.5)
         if UiHelpers.windowOpen and UiHelpers.windowOpen() then
-            StuckCfg.leaveLog = StuckCfg.leaveLog .. " | uscita confermata"
+            StuckCfg.leaveLog = StuckCfg.leaveLog .. " | Uscita confermata"
             return true
         end
     end
-    StuckCfg.leaveLog = StuckCfg.leaveLog .. " | uscita NON confermata"
+    StuckCfg.leaveLog = StuckCfg.leaveLog .. " | Uscita NON confermata"
     return false
 end
 
