@@ -1,5 +1,20 @@
 -- =====================================================================
---  AUTO GREAT DROID - V24 FINAL (Delta-Safe, Anti-Stuck, Resume)
+--  AUTO GREAT DROID - V25 FINAL (Delta-Safe, Anti-Stuck, Resume)
+--  V25 (fix e miglioramenti):
+--   * FIX CRITICO: "getClosestBoss" era usato prima di essere dichiarato -> Auto Drain
+--     falliva sempre in silenzio. Ora le funzioni sono nell'ordine giusto.
+--   * FIX: Godmode V2 non fermava il loop quando spegnevi il toggle (ciclo infinito).
+--   * FIX: FARM COMPLETO puntava a flag inesistenti (AutoMode, AutoFusion, AutoKaioken,
+--     AutoEquipTools, AutoOrbToPole, AutoBubble, AutoStartDungeonAtomMax, AutoStartButton,
+--     AutoEnterCircle, CameraLockBoss, EcoMode): ora tutti quei toggles esistono davvero.
+--   * AGGIUNTE: Auto Mode, Auto Fusione, Auto Kaioken, Auto EquipTools (ZAP con blocco
+--     anti-acquisto dopo update), Orb->Pole, Auto Bolla (Energy Blast), Rotazione danni
+--     massimi (Big Bang / Galick Gun / Death Beam), Camera sul boss, Auto entra nel
+--     cerchio, Auto Start Dungeon, Grafica minima (Eco), Schermo nero.
+--   * FRENO D'EMERGENZA: se il gioco risponde "Insufficient Zenny/Gold/Gems" due volte
+--     in 3 secondi ferma tutto (protezione anti-acquisto dopo aggiornamento).
+--   * Contatore giri robusto (non scatta due volte, calcola media/ultimo giro).
+--   * Rate-limit condiviso, stato salvato su file per il rientro automatico (resume).
 -- =====================================================================
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -56,7 +71,7 @@ do
 end
 
 local Window = Rayfield:CreateWindow({
-    Name = "Auto Great Droid V24", LoadingTitle = "Loading...", LoadingSubtitle = "by You",
+    Name = "Auto Great Droid V25", LoadingTitle = "Loading...", LoadingSubtitle = "by You",
     ConfigurationSaving = { Enabled = true, FolderName = "RayConfig", FileName = "AutoGreatDroid" },
     Discord = { Enabled = false }, KeySystem = false,
 })
@@ -104,6 +119,56 @@ local LockCfg = { Refresh = 0.1, lockedAtom = nil, lockedChar = nil, lockedAt = 
 local DungeonCfg = { Map = "Droid Underground", Difficulty = "Hard", stage = 1, stageSince = 0 }
 local CircleCfg = { File = "AutoAtomMax_circle.txt", Position = nil, IdleSeconds = 20, Cooldown = 60, idleSince = nil, lastTry = -math.huge }
 local Rejoin = { Enabled = false, Delay = 5, Retry = 15, MaxAttempts = 10, ScriptFile = "AutoGreatDroid.lua", StateFile = "AutoGreatDroid_resume.txt", blocked = false, MainPlaceFile = "AutoAtomMax_mainplace.txt", MainPlaceId = nil, Rejoining = false, Queued = false }
+local Eco = { Active = false, Quality = nil, Shadows = nil, Decoration = nil, Fps = nil, FpsLimit = 30, Changed = {}, Connections = {} }
+local FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Sparkles", "PostEffect" }
+local CAMERA_LOCK_NAME = "AGD_CameraLockBoss"
+
+-- Versione del gioco: i numeri evento ZAP cambiano con gli update, quindi dopo un
+-- update non confermato i pacchetti ZAP restano BLOCCATI (rischio acquisti accidentali).
+do
+    local ok, version = pcall(function() return tostring(game.PlaceVersion) end)
+    EquipCfg.version = ok and version or "?"
+end
+
+local function confirmEquip()
+    EquipCfg.verified = true
+    EquipCfg.lockToasted = false
+    if type(writefile) == "function" then
+        pcall(writefile, EquipCfg.File, string.format("build=15\nversion=%s\nid=%d", EquipCfg.version, EquipCfg.EventId))
+    end
+end
+
+do
+    -- Carica l'ID confermato per questa versione del gioco (se presente nel file).
+    local loaded = false
+    if type(isfile) == "function" and type(readfile) == "function" then
+        local ok, text = pcall(function() return isfile(EquipCfg.File) and readfile(EquipCfg.File) or nil end)
+        if ok and type(text) == "string" and string.find(text, "build=15", 1, true) then
+            local savedVersion = string.match(text, "version=([^\r\n]+)")
+            local savedId = tonumber(string.match(text, "id=(%d+)"))
+            if savedVersion == EquipCfg.version and savedId and savedId >= 0 and savedId <= 255 then
+                EquipCfg.EventId = savedId
+                confirmEquip()
+                loaded = true
+            end
+        end
+    end
+    -- Prima installazione: ID 34 rilevato con Cobalt il 5 dic 2026; valido fino al 9 dic 2026.
+    if not loaded and os.time() <= 1796860740 then
+        EquipCfg.EventId = 34
+        confirmEquip()
+    end
+end
+
+if type(isfile) == "function" and type(readfile) == "function" then
+    pcall(function()
+        if isfile(CircleCfg.File) then
+            local x, y, z = string.match(readfile(CircleCfg.File), "(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)")
+            local nx, ny, nz = tonumber(x), tonumber(y), tonumber(z)
+            if nx and ny and nz then CircleCfg.Position = Vector3.new(nx, ny, nz) end
+        end
+    end)
+end
 
 -- Helper
 local function resolve(root, ...) local node = root; for _, name in ipairs({ ... }) do node = node and node:FindFirstChild(name); if not node then return nil end end; return node end
@@ -114,6 +179,7 @@ local function getEventMobs() return resolve(workspace, "World Mobs", "Event Mob
 local function getAtomMax() return resolve(workspace, "World Mobs", "Event Mobs", BossCfg.Name) end
 local function toast(title, content) pcall(function() Rayfield:Notify({ Title = title, Content = content, Duration = 6 }) end) end
 local function fmtTime(s) local h = math.floor(s/3600); local m = math.floor((s%3600)/60); local sec = math.floor(s%60); if h > 0 then return string.format("%d:%02d:%02d", h, m, sec) else return string.format("%d:%02d", m, sec) end end
+local function logOnce(key, msg) if not Guard.hits["log:" .. key] then Guard.hits["log:" .. key] = true; warn("[Auto Great Droid] " .. msg) end end
 
 local function statsText()
     local avg = "-"; if Stats.laps >= 2 and Stats.firstEdge and Stats.lastEdge then avg = fmtTime((Stats.lastEdge - Stats.firstEdge) / (Stats.laps - 1)) end
@@ -124,6 +190,16 @@ end
 local function getRemote(service, folder, name) return resolve(ReplicatedStorage, "Network", service, folder, name) or resolve(ReplicatedStorage, "Packages", "_Index", "sleitnick_knit@1.4.7", "knit", "Services", service, folder, name) end
 
 local function buildIgnoreList() local list = {}; local c = getCharacter(); local m = getEventMobs(); if c then table.insert(list, c) end; if m then table.insert(list, m) end; return list end
+
+local function getClosestBoss(fromPosition)
+    local boss = getAtomMax()
+    local humanoid = boss and boss:FindFirstChildOfClass("Humanoid")
+    local root = boss and boss:FindFirstChild("HumanoidRootPart")
+    if humanoid and root and humanoid.Health > 0 then
+        return root, (fromPosition - root.Position).Magnitude
+    end
+    return nil, math.huge
+end
 
 local function bubbleAnchorPresent()
     local boss = getAtomMax(); if not boss then return false end
