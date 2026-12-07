@@ -1588,19 +1588,44 @@ local function findConfirmButton(hintText)
     return nil
 end
 
+local function findLeaveButton()
+    local roots = {}
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if pg then table.insert(roots, pg) end
+    if CoreGui then table.insert(roots, CoreGui) end
+
+    for _, root in ipairs(roots) do
+        for _, obj in ipairs(root:GetDescendants()) do
+            if obj:IsA("GuiButton") and obj.Visible then
+                local text = ""
+                if obj:IsA("TextButton") then
+                    text = obj.Text
+                else
+                    local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
+                    if lbl then text = lbl.Text end
+                end
+                local name = obj.Name
+                local lowerText = string.lower(text)
+                local lowerName = string.lower(name)
+
+                if string.find(lowerText, "leave", 1, true) or string.find(lowerName, "leave", 1, true)
+                or string.find(lowerText, "exit", 1, true) or string.find(lowerName, "exit", 1, true) then
+                    return obj
+                end
+            end
+        end
+    end
+    return nil
+end
+
 local function tryLeave()
-    local leaveButton = resolve(LocalPlayer:FindFirstChild("PlayerGui"),
-        "Topbar", "RightFrame", "DungeonLeave")
+    local leaveButton = findLeaveButton()
     if not leaveButton then
-        StuckCfg.leaveLog = "Leave NON trovato (sei in hub?)"
+        StuckCfg.leaveLog = "Leave NON trovato (sei in hub o UI cambiata?)"
         warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
         return false
     end
-    if leaveButton:IsA("GuiObject") and not leaveButton.Visible then
-        StuckCfg.leaveLog = "Leave non visibile (sei in hub?)"
-        warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
-        return false
-    end
+
     local clicked = false
     if type(firesignal) == "function" then
         pcall(function() firesignal(leaveButton.MouseButton1Click) end)
@@ -1624,6 +1649,7 @@ local function tryLeave()
         StuckCfg.leaveLog = "nessun metodo di click ha funzionato su Leave"
         return false
     end
+    
     task.wait(0.6)
     local confirm = nil
     if StuckCfg.confirmPath ~= "" then
@@ -1649,6 +1675,7 @@ local function tryLeave()
     if not confirm then
         confirm = findConfirmButton(StuckCfg.confirmText)
     end
+    
     if confirm then
         if UiHelpers.click then pcall(UiHelpers.click, confirm) end
         StuckCfg.leaveLog = "Leave + conferma cliccati"
@@ -1656,6 +1683,7 @@ local function tryLeave()
     else
         StuckCfg.leaveLog = "Leave cliccato, conferma NON trovata"
     end
+    
     for _ = 1, 20 do
         task.wait(0.5)
         if UiHelpers.windowOpen and UiHelpers.windowOpen() then
@@ -1705,10 +1733,8 @@ do
                         end
                         if Bubble.active and Bubble.mobCount > 0 then progress = true end
 
-                        local leaveBtn = resolve(LocalPlayer:FindFirstChild("PlayerGui"),
-                            "Topbar", "RightFrame", "DungeonLeave")
-                        local inDungeon = (workspace:FindFirstChild("Dungeon") ~= nil)
-                            or (leaveBtn and leaveBtn:IsA("GuiObject") and leaveBtn.Visible)
+                                                local leaveBtn = findLeaveButton()
+                        local inDungeon = (workspace:FindFirstChild("Dungeon") ~= nil) or (leaveBtn ~= nil)
 
                         if progress or not inDungeon then
                             StuckCfg.lastProgress = now
