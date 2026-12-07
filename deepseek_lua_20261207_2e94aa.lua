@@ -1626,7 +1626,7 @@ local function tryLeave()
         return false
     end
 
-    -- Clicca il pulsante Leave iniziale
+    -- 1. Clicca il pulsante Leave in alto a destra
     local clicked = false
     if type(firesignal) == "function" then
         pcall(function() firesignal(leaveButton.MouseButton1Click) end)
@@ -1643,87 +1643,48 @@ local function tryLeave()
             task.wait(0.05)
             VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
         end)
-        clicked = true
     end
 
-    -- ASPETTA CHE IL POPUP SI APRA (2 secondi)
-    task.wait(2)
-
-    -- METODO BRUTEFORCE: Trova qualsiasi pulsante visibile che sembri un "Confirm"
-    local confirmButton = nil
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local hui = (type(gethui) == "function") and gethui() or CoreGui
+    -- 2. Aspetta che il popup (Leave Dungeon) si apra
+    task.wait(1.5)
+    StuckCfg.leaveLog = "Popup aperto. Simulo il click sul Confirm..."
     
-    for _, root in ipairs({pg, hui}) do
-        if root then
-            for _, obj in ipairs(root:GetDescendants()) do
-                if obj:IsA("TextButton") or obj:IsA("ImageButton") then
-                    local text = ""
-                    if obj:IsA("TextButton") then 
-                        text = obj.Text 
-                    else
-                        local lbl = obj:FindFirstChildWhichIsA("TextLabel", true)
-                        if lbl then text = lbl.Text end
-                    end
-                    
-                    local lower = string.lower(text)
-                    local name = string.lower(obj.Name)
-                    
-                    -- Se trovi "Confirm", "Yes" o "Return to World", è lui.
-                    if string.find(lower, "confirm", 1, true) or string.find(lower, "yes", 1, true) or string.find(name, "confirm", 1, true) then
-                        confirmButton = obj
-                        break
-                    end
-                end
-            end
-        end
-        if confirmButton then break end
+    -- 3. Calcola la posizione esatta del pulsante verde "Confirm"
+    local camera = workspace.CurrentCamera
+    local size = camera and camera.ViewportSize or Vector2.new(1000, 600)
+    
+    -- Basato sullo screenshot: il pulsante verde è in basso a sinistra rispetto al centro
+    local confirmX = size.X / 2 - 90
+    local confirmY = size.Y / 2 + 120
+
+    -- 4. Clicca alla cieca alle coordinate calcolate
+    if VirtualUser then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(Vector2.new(confirmX, confirmY))
+            task.wait(0.1)
+            VirtualUser:ClickButton1(Vector2.new(confirmX, confirmY))
+        end)
+    elseif VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(confirmX, confirmY, 0, true, game, 0)
+            task.wait(0.1)
+            VirtualInputManager:SendMouseButtonEvent(confirmX, confirmY, 0, false, game, 0)
+        end)
     end
 
-    -- CLICCA IL CONFIRM TROVATO
-    if confirmButton then
-        StuckCfg.leaveLog = "Confirm trovato! Provo a cliccare..."
-        
-        -- 1. Prova con firesignal
-        if type(firesignal) == "function" then
-            pcall(function() firesignal(confirmButton.MouseButton1Click) end)
-            pcall(function() firesignal(confirmButton.Activated) end)
+    -- 5. Aspetta di essere effettivamente uscito
+    for _ = 1, 10 do
+        task.wait(0.5)
+        if UiHelpers.windowOpen and UiHelpers.windowOpen() then
+            StuckCfg.leaveLog = "Uscita confermata!"
+            warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
+            return true
         end
-        
-        -- 2. Prova con il Mouse Virtuale alle coordinate esatte
-        if VirtualInputManager then
-            pcall(function()
-                local p = confirmButton.AbsolutePosition
-                local s = confirmButton.AbsoluteSize
-                local sg = confirmButton:FindFirstAncestorWhichIsA("ScreenGui")
-                local inset = (sg and sg.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
-                local x, y = p.X + s.X / 2, p.Y + s.Y / 2 + inset
-                VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-                task.wait(0.1)
-                VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-            end)
-        end
-        
-        StuckCfg.leaveLog = "Click inviato a: " .. confirmButton:GetFullName()
-        warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
-        task.wait(2) -- aspetta l'uscita
-        return true
-    else
-        StuckCfg.leaveLog = "Popup aperto ma il tasto Confirm è invisibile allo script."
-        warn("[Auto Great Droid] " .. StuckCfg.leaveLog)
-        
-        -- Piano B: Se non lo trova, clicca il centro esatto dello schermo dove di solito c'è il pulsante verde
-        if VirtualInputManager then
-            StuckCfg.leaveLog = StuckCfg.leaveLog .. " Tento click cieco al centro..."
-            local camera = workspace.CurrentCamera
-            local size = camera and camera.ViewportSize or Vector2.new(800, 600)
-            -- Clicca leggermente in basso al centro (dove sta il tasto verde)
-            VirtualInputManager:SendMouseButtonEvent(size.X / 2, size.Y / 2 + 50, 0, true, game, 0)
-            task.wait(0.1)
-            VirtualInputManager:SendMouseButtonEvent(size.X / 2, size.Y / 2 + 50, 0, false, game, 0)
-        end
-        return false
     end
+    
+    StuckCfg.leaveLog = "Click inviato, ma l'uscita non è stata rilevata."
+    return false
 end
 
 do
