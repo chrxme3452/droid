@@ -1,4 +1,15 @@
 -- =====================================================================
+--  INSTALLER V21 - AUTO GREAT DROID
+--  1) controlla che lo script compili (mostra l'errore VERO se non va)
+--  2) lo salva in "workspace" come AutoGreatDroid.lua e verifica la lettura
+--  3) lo avvia subito (metti RUN_NOW = false per solo salvare)
+-- =====================================================================
+
+local FILE_NAME = "AutoGreatDroid.lua"
+local RUN_NOW = true
+
+local SOURCE = [==[
+-- =====================================================================
 --  AUTO GREAT DROID - V21
 --  (compilato e verificato con Luau 0.600 -> 0.749, tutti i livelli di ottimizzazione)
 --  Novita' V21: nella scheda Avanzate puoi incollare TU il percorso (o il testo) del pulsante di
@@ -1632,14 +1643,41 @@ do
 
     local CLICK_SIGNALS = { "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up" }
 
+    local function findClickableButton(target)
+        if not target or not target:IsA("GuiObject") then
+            return nil
+        end
+        -- 1) Se è già un GuiButton, usalo
+        if target:IsA("GuiButton") then
+            return target
+        end
+        -- 2) Cerca tra i discendenti (es. TextLabel dentro un TextButton)
+        local descendant = target:FindFirstChildWhichIsA("GuiButton", true)
+        if descendant then
+            return descendant
+        end
+        -- 3) Risali tra gli antenati (es. TextLabel figlio di un TextButton)
+        local ancestor = target.Parent
+        while ancestor and ancestor:IsA("GuiObject") do
+            if ancestor:IsA("GuiButton") then
+                return ancestor
+            end
+            ancestor = ancestor.Parent
+        end
+        return nil
+    end
+
     local function clickGui(target)
         if not target:IsA("GuiObject") then
             return false
         end
         note("Click UI " .. tostring(target:GetFullName()))
-        local button = target:IsA("GuiButton") and target or target:FindFirstChildWhichIsA("GuiButton", true)
+        local button = findClickableButton(target)
+        if not button then
+            return false
+        end
 
-        if button and type(firesignal) == "function" then
+        if type(firesignal) == "function" then
             if type(getconnections) == "function" then
                 for _, signalName in ipairs(CLICK_SIGNALS) do
                     local ok, connections = pcall(getconnections, button[signalName])
@@ -1659,9 +1697,9 @@ do
         end
 
         if VirtualInputManager then
-            local position = target.AbsolutePosition
-            local size = target.AbsoluteSize
-            local screenGui = target:FindFirstAncestorWhichIsA("ScreenGui")
+            local position = button.AbsolutePosition
+            local size = button.AbsoluteSize
+            local screenGui = button:FindFirstAncestorWhichIsA("ScreenGui")
             local insetY = (screenGui and screenGui.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
             local x = position.X + size.X / 2
             local y = position.Y + size.Y / 2 + insetY
@@ -3175,7 +3213,7 @@ do
     end
 
     local function keyboardClick(target)
-        local button = target:IsA("GuiButton") and target or target:FindFirstChildWhichIsA("GuiButton", true)
+        local button = findClickableButton(target)
         if not button or not VirtualInputManager then
             return false
         end
@@ -3346,7 +3384,8 @@ do
                         end
                         say("  la conferma non ha funzionato con il metodo " .. confirmMethod.name)
                     end
-                    return false, "conferma-non-premuta"
+                    -- Se la conferma personalizzata fallisce, NON usciamo: proviamo il rilevamento automatico
+                    say("  -> Conferma personalizzata fallita, provo rilevamento automatico...")
                 end
                 for inst, text in pairs(items) do
                     if not before[inst] then
@@ -3368,7 +3407,9 @@ do
                                 end
                                 say("  la conferma non ha funzionato con il metodo " .. confirmMethod.name)
                             end
-                            return false, "conferma-non-premuta"
+                            -- Se anche l'automatico fallisce, continuiamo il loop (prossimo tentativo)
+                            say("  -> Conferma automatica fallita, riprovo...")
+                            break
                         end
                     end
                 end
@@ -3759,4 +3800,68 @@ print("[Auto Great Droid] V21 caricato correttamente.")
 toast("Auto Great Droid", "V21 caricato correttamente.")
 if not EquipCfg.verified then
     toast("Pacchetti ZAP bloccati", "Gioco aggiornato (versione " .. EquipCfg.version .. "): conferma il numero evento in Avanzate.")
+end
+]==]
+
+local function notify(text)
+    print("[Installer] " .. text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Installer Auto Great Droid",
+            Text = text,
+            Duration = 10,
+        })
+    end)
+end
+
+local function fail(message)
+    warn("[Installer] " .. message)
+    notify(message)
+    if type(setclipboard) == "function" then
+        pcall(setclipboard, message)
+    end
+end
+
+local compile = loadstring or load
+if type(compile) ~= "function" then
+    fail("Il tuo executor non supporta loadstring: lo script non puo' partire.")
+    return
+end
+
+-- 1) il codice deve compilare PRIMA di essere salvato
+local chunk, compileError = compile(SOURCE, "=AutoGreatDroid")
+if not chunk then
+    fail("ERRORE DI COMPILAZIONE: " .. tostring(compileError))
+    return
+end
+
+-- 2) salvataggio e verifica di rilettura
+if type(writefile) == "function" and type(readfile) == "function" then
+    local saved, saveError = pcall(writefile, FILE_NAME, SOURCE)
+    if not saved then
+        fail("Errore nel salvataggio: " .. tostring(saveError))
+    else
+        local readOk, back = pcall(readfile, FILE_NAME)
+        if readOk and type(back) == "string" and #back == #SOURCE then
+            notify("Salvato " .. FILE_NAME .. " (" .. #SOURCE .. " caratteri) e verificato.")
+        else
+            local got = (readOk and type(back) == "string") and tostring(#back) or "?"
+            notify("Salvato, ma la rilettura non coincide (attesi " .. #SOURCE .. ", letti " .. got .. ").")
+        end
+    end
+else
+    notify("Il tuo executor non supporta writefile/readfile: salto il salvataggio.")
+end
+
+-- 3) avvio
+if RUN_NOW then
+    local ok, err = xpcall(chunk, function(e)
+        if debug and debug.traceback then
+            return debug.traceback(tostring(e), 2)
+        end
+        return tostring(e)
+    end)
+    if not ok then
+        fail("Errore all'avvio: " .. tostring(err))
+    end
 end
