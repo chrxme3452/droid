@@ -1,5 +1,5 @@
 -- =====================================================================
---  INSTALLER V21 - AUTO GREAT DROID
+--  INSTALLER V22 - AUTO GREAT DROID
 --  1) controlla che lo script compili (mostra l'errore VERO se non va)
 --  2) lo salva in "workspace" come AutoGreatDroid.lua e verifica la lettura
 --  3) lo avvia subito (metti RUN_NOW = false per solo salvare)
@@ -10,42 +10,22 @@ local RUN_NOW = true
 
 local SOURCE = [==[
 -- =====================================================================
---  AUTO GREAT DROID - V21
+--  AUTO GREAT DROID - V22
 --  (compilato e verificato con Luau 0.600 -> 0.749, tutti i livelli di ottimizzazione)
---  Novita' V21: nella scheda Avanzate puoi incollare TU il percorso (o il testo) del pulsante di
---   conferma di Leave, senza aspettare una nuova versione. Il percorso accetta sia
---   Players.NOME.PlayerGui... (come lo scrive "Cattura finestra di conferma") sia
---   game:GetService("Players").LocalPlayer.PlayerGui... (come lo copia Dex).
---  V20: (1) il lock sul boss non viene piu' premuto se il boss e' un modello senza corpo
---   (il tasto Q premuto a ripetizione su un boss sparito faceva impazzire il lock del gioco);
---   (2) se il tuo executor blocca i teleport ("Verify Teleports") lo script se ne accorge, smette
---   di insistere e ti dice cosa disattivare; (3) il rapporto del tentativo di uscita va anche nella
---   console (F9); (4) se uscita e rientro falliscono, dopo 2 minuti riprova da capo.
---  V19: ANTI-BLOCCO PIU' RAPIDO E A PROVA DI CONFERMA. Soglie 10/30/90 secondi. L'uscita dal
---   dungeon prova 3 metodi di click (segnale, mouse, tastiera) sia su DungeonLeave sia sulla conferma;
---   se non riesce a uscire rientra nel server subito. Dopo l'uscita ricomincia il giro da zero
---   (cerchio -> Droid Underground Hard). Pulsante Debug per PROVARE l'uscita in qualsiasi momento.
---  V18: conferma di "Leave" cercata in modo largo (PlayerGui e CoreGui, anche testi che
---   non sono pulsanti) e strumento Debug "Cattura finestra di conferma" per trovarne il percorso.
---  V17: anti-blocco corretto. Il boss "sparito" lasciava il modello vuoto nel gioco e
---   lo script lo contava come mob vivo: ora conta solo cio' che si puo' davvero colpire.
---   Pulsante Leave preso dal percorso esatto (Topbar.RightFrame.DungeonLeave), richiamo del
---   boss con Player:RequestStreamAroundAsync, stato dell'anti-blocco nella scheda Farm e
---   pulsante Debug "Copia stato del boss adesso".
---  V16: ANTI-BLOCCO. Se il boss sparisce e il personaggio resta fermo senza fare
---   piu' niente, lo script lo riconosce e interviene a gradini: 1) prova a ritrovare il boss,
---   2) esce dal dungeon con il pulsante Leave, 3) rientra nel server. Rapporto in Debug.
---  V15: RITORNO DALL'ORB. Quando lo "SSJG Legend Orb" (slot 3, compare da solo con la
---   trasformazione) viene equipaggiato, lo script torna subito alla pole (slot 2).
---   Numero evento ZAP aggiornato a 34 (Cobalt, 5 dic 2026).
---  Novita' V14 (dopo l'aggiornamento del gioco):
---   * FRENO D'EMERGENZA: se il gioco risponde "Insufficient ... Zenny/Gold/Gems" due volte
---     in 3 secondi ferma TUTTO e ti mostra le ultime azioni inviate.
---   * Il pacchetto ZAP dell'arma principale (numero evento da Cobalt) resta BLOCCATO finche'
---     non lo confermi per la versione corrente del gioco: un update puo' cambiare i numeri
---     e lo stesso pacchetto diventa un ACQUISTO.
---   * Registro delle ultime azioni (Debug > Copia le ultime azioni).
---  V13: Rayfield con mirror, arresto pulito al rilancio, loader di rientro con errore vero.
+--  Novita' V22:
+--   * Fix Anti-blocco (Leave -> Confirm): risolto errore di scope su keyboardClick,
+--     clickGui ora invia tutti i segnali del pulsante invece di fermarsi al primo,
+--     priorita' ai veri GuiButton sui titoli dei popup, supporto RichText, niente
+--     doppio click che richiude la conferma, nessuna sovrapposizione tra Livello 2 e 3.
+--   * Anti-blocco attivo anche se acceso manualmente (non solo con FARM COMPLETO).
+--   * Fix Farm Completo: niente conflitti se acceso/spento rapidamente.
+--   * Fix Auto StartDungeon: funziona anche se il boss ha gia' subito danni.
+--   * Fix Auto Entra nel Cerchio: non teletrasporta alle coordinate del main world
+--     mentre sei dentro un dungeon.
+--   * Fix Auto EquipTools: si mette in pausa mentre la rotazione lancia skill dall'orb.
+--   * Fix pulizia connessioni in Stop() (camera, rendering 3D, listener freno).
+--  V21: percorso o testo personalizzato del pulsante di conferma di Leave in Avanzate.
+--  V20: lock sul boss solo con corpo, rilevamento "Verify Teleports", log in F9, retry 2m.
 -- =====================================================================
 
 if not game:IsLoaded() then
@@ -238,7 +218,7 @@ local EquipCfg = {
 -- Ritorno dall'orb (SSJG Legend Orb): compare nello slot 3 con la trasformazione
 local OrbCfg = {
     On = false,
-    Mode = "deselect", -- "deselect" = pacchetto [id,0] (quello che invia il gioco da orb a pole); "select" = [id,1,slot pole]
+    Mode = "deselect",
     OrbSlot = 3,
     Delay = 0.3,
     present = false,
@@ -257,6 +237,7 @@ local StuckCfg = {
     AllowRejoin = true,
     lastProgress = 0,
     level = 0,
+    leaving = false,
     episodes = 0,
     lastBossPos = nil,
     lastBossSeen = -math.huge,
@@ -270,7 +251,9 @@ local StuckCfg = {
     uiSince = nil,
     leaveLog = "nessun tentativo di uscita finora",
 }
-local UiHelpers = {}
+local UiHelpers = {
+    farmBatchId = 0,
+}
 
 do
     local ok, version = pcall(function()
@@ -288,7 +271,6 @@ local function confirmEquip()
 end
 
 do
-    -- Un file salvato dalla V14 (senza "build=15") non e' piu' valido: poteva contenere il vecchio 27.
     local loaded = false
     if type(isfile) == "function" and type(readfile) == "function" then
         local ok, text = pcall(function()
@@ -304,8 +286,6 @@ do
             end
         end
     end
-    -- Prima installazione: il numero 34 e' stato rilevato con Cobalt il 5 dic 2026 (versione del gioco di quel giorno).
-    -- Si fida solo fino al 9 dic 2026; dopo, o dopo un nuovo aggiornamento, serve la conferma manuale.
     if not loaded and os.time() <= 1796860740 then
         EquipCfg.EventId = 34
         confirmEquip()
@@ -611,7 +591,7 @@ local function startLoop(key, interval, step)
     Running[key] = id
 
     local function isActive()
-        return Running[key] == id
+        return Alive and Running[key] == id
     end
 
     task.spawn(function()
@@ -697,8 +677,13 @@ do
         Flag = "FarmCompleto",
         Callback = function(Value)
             FarmEnabled = Value
+            UiHelpers.farmBatchId = UiHelpers.farmBatchId + 1
+            local batchId = UiHelpers.farmBatchId
             task.spawn(function()
                 for _, flag in ipairs(FARM_FLAGS) do
+                    if UiHelpers.farmBatchId ~= batchId or not Alive then
+                        return
+                    end
                     local toggle = Toggles[flag]
                     if toggle then
                         pcall(function()
@@ -811,7 +796,10 @@ do
             hitbox = atom:FindFirstChild("HumanoidRootPart") or atom.PrimaryPart
         end
         if hitbox and hitbox:IsA("BasePart") then
-            hitbox.Size = Vector3.new(700, 700, 700)
+            local targetSize = Vector3.new(700, 700, 700)
+            if hitbox.Size ~= targetSize then
+                hitbox.Size = targetSize
+            end
             hitbox.CanCollide = false
             hitbox.Massless = true
         end
@@ -922,6 +910,13 @@ do
             end
 
             godConnection = RunService.Heartbeat:Connect(function()
+                if not Alive then
+                    if godConnection then
+                        godConnection:Disconnect()
+                        godConnection = nil
+                    end
+                    return
+                end
                 local hrp = getRoot()
                 if not hrp then
                     return
@@ -1168,9 +1163,8 @@ do
         end,
     })
 
-    -- Invia un pacchetto ZAP (primo byte = numero evento). Bloccato se il numero non e' confermato.
     local function sendZap(label, bytes)
-        if type(buffer) ~= "table" then
+        if type(buffer) ~= "table" or type(buffer.create) ~= "function" then
             logOnce("nobuffer", "libreria buffer non disponibile")
             return false
         end
@@ -1180,8 +1174,6 @@ do
             return false
         end
         if not EquipCfg.verified then
-            -- Dopo un aggiornamento i numeri evento ZAP possono cambiare: lo stesso pacchetto
-            -- potrebbe diventare un ACQUISTO. Non si invia nulla finche' non confermi l'ID.
             logOnce("equiplock:" .. EquipCfg.version, "Pacchetti ZAP BLOCCATI: il gioco e' alla versione "
                 .. EquipCfg.version .. " e il numero evento non e' confermato. Trovalo con Cobalt e scrivilo "
                 .. "in Avanzate > Selezione arma (o premi Conferma se non e' cambiato).")
@@ -1210,6 +1202,9 @@ do
     end
 
     local function fireEquip()
+        if CastState.busy then
+            return
+        end
         if sendZap("ZAP equip slot " .. tostring(EquipCfg.SelectedTool),
             { EquipCfg.EventId, EquipCfg.Flag, EquipCfg.SelectedTool }) then
             EquipCfg.lastSentAt = os.clock()
@@ -1224,7 +1219,7 @@ do
         end
         EquipCfg.burstRunning = true
         task.spawn(function()
-            while EquipCfg.On and os.clock() < EquipCfg.burstUntil do
+            while Alive and EquipCfg.On and os.clock() < EquipCfg.burstUntil do
                 pcall(fireEquip)
                 task.wait(0.12)
             end
@@ -1283,8 +1278,9 @@ do
             return false, "slot " .. tostring(slot) .. " e' un " .. gui.ClassName
         end
         local size = gui.AbsoluteSize
-        local shown = gui.Visible and size.X > 1 and size.Y > 1
-        return shown, string.format("slot %s: Visible=%s dimensione=%dx%d", tostring(slot), tostring(gui.Visible), size.X, size.Y)
+        local visible = UiHelpers.visible and UiHelpers.visible(gui) or gui.Visible
+        local shown = visible and size.X > 1 and size.Y > 1
+        return shown, string.format("slot %s: Visible=%s dimensione=%dx%d", tostring(slot), tostring(visible), size.X, size.Y)
     end
 
     local function returnFromOrb()
@@ -1304,7 +1300,6 @@ do
             OrbCfg.lastAt = os.clock()
         end
         if OrbCfg.Mode ~= "select" then
-            -- poi ribadisce la pole come arma principale (una sola volta)
             task.wait(0.4)
             if OrbCfg.On and Alive then
                 sendZap("Pole dopo l'orb (slot " .. tostring(EquipCfg.SelectedTool) .. ")",
@@ -1469,7 +1464,7 @@ do
             return
         end
         if not atom:FindFirstChild("HumanoidRootPart") then
-            return -- modello senza corpo: agganciarlo con il tasto manda in errore il lock del gioco
+            return
         end
         if Bubble.active and BubbleCfg.ReleaseLock then
             return
@@ -1596,25 +1591,29 @@ end
 do
     RaidTab:CreateSection("Avvio e fine raid")
 
-    loopToggle(RaidTab, "Auto StartDungeon (boss)", "AutoStartDungeonAtomMax", 0.2, function(isActive)
-        local atom = getAtomMax()
-        local hum = atom and atom:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.MaxHealth <= 0 or hum.Health < hum.MaxHealth then
-            return
-        end
-        while isActive() and hum.Parent and hum.Health > 0 do
-            task.wait(0.2)
-        end
-        if not isActive() then return end
-        task.wait(2.8)
-        if not isActive() then return end
+    do
+        local lastTriggeredBoss = nil
+        loopToggle(RaidTab, "Auto StartDungeon (boss)", "AutoStartDungeonAtomMax", 0.2, function(isActive)
+            local atom = getAtomMax()
+            local hum = atom and atom:FindFirstChildOfClass("Humanoid")
+            if not atom or atom == lastTriggeredBoss or not hum or hum.MaxHealth <= 0 or hum.Health <= 0 then
+                return
+            end
+            while isActive() and hum.Parent and hum.Health > 0 do
+                task.wait(0.2)
+            end
+            if not isActive() then return end
+            lastTriggeredBoss = atom
+            task.wait(2.8)
+            if not isActive() then return end
 
-        local remote = getRemote("DungeonLobbyService", "RF", "StartDungeon")
-        if remote then
-            note("StartDungeon")
-            remote:InvokeServer()
-        end
-    end)
+            local remote = getRemote("DungeonLobbyService", "RF", "StartDungeon")
+            if remote then
+                note("StartDungeon")
+                remote:InvokeServer()
+            end
+        end)
+    end
 
     local function getMainGui()
         local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
@@ -1641,22 +1640,19 @@ do
         return text
     end
 
-    local CLICK_SIGNALS = { "Activated", "MouseButton1Click", "MouseButton1Down", "MouseButton1Up" }
+    local CLICK_SIGNALS = { "MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated" }
 
     local function findClickableButton(target)
         if not target or not target:IsA("GuiObject") then
             return nil
         end
-        -- 1) Se è già un GuiButton, usalo
         if target:IsA("GuiButton") then
             return target
         end
-        -- 2) Cerca tra i discendenti (es. TextLabel dentro un TextButton)
         local descendant = target:FindFirstChildWhichIsA("GuiButton", true)
         if descendant then
             return descendant
         end
-        -- 3) Risali tra gli antenati (es. TextLabel figlio di un TextButton)
         local ancestor = target.Parent
         while ancestor and ancestor:IsA("GuiObject") do
             if ancestor:IsA("GuiButton") then
@@ -1666,6 +1662,7 @@ do
         end
         return nil
     end
+    UiHelpers.findButton = findClickableButton
 
     local function clickGui(target)
         if not target:IsA("GuiObject") then
@@ -1678,21 +1675,25 @@ do
         end
 
         if type(firesignal) == "function" then
+            local firedAny = false
             if type(getconnections) == "function" then
                 for _, signalName in ipairs(CLICK_SIGNALS) do
                     local ok, connections = pcall(getconnections, button[signalName])
                     if ok and connections and #connections > 0 then
                         if pcall(firesignal, button[signalName]) then
-                            return true
+                            firedAny = true
                         end
                     end
                 end
             else
-                local fired = pcall(firesignal, button.Activated)
-                fired = pcall(firesignal, button.MouseButton1Click) or fired
-                if fired then
-                    return true
+                for _, signalName in ipairs(CLICK_SIGNALS) do
+                    if pcall(firesignal, button[signalName]) then
+                        firedAny = true
+                    end
                 end
+            end
+            if firedAny then
+                return true
             end
         end
 
@@ -1722,7 +1723,7 @@ do
         local buttons = {}
         local anyText = false
         for _, child in ipairs(frame:GetChildren()) do
-            if child:IsA("TextButton") then
+            if child:IsA("GuiButton") then
                 table.insert(buttons, child)
                 local text = string.lower(guiText(child))
                 if text ~= "" then
@@ -1869,7 +1870,9 @@ do
 
     loopToggle(RaidTab, "Auto entra nel cerchio (apre la finestra dungeon)", "AutoEnterCircle", 1, function()
         local check = findRewardCheck()
-        local busy = getAtomMax() ~= nil or (check and isGuiVisible(check)) or dungeonWindowOpen()
+        local inDungeon = (UiHelpers.inDungeon and UiHelpers.inDungeon())
+            or (Rejoin.MainPlaceId ~= nil and game.PlaceId ~= Rejoin.MainPlaceId)
+        local busy = inDungeon or getAtomMax() ~= nil or (check and isGuiVisible(check)) or dungeonWindowOpen()
         if not CircleCfg.Position or not getRoot() or busy then
             CircleCfg.idleSince = nil
             return
@@ -2054,7 +2057,7 @@ do
     local function scanEffects(root)
         local count = 0
         for _, inst in ipairs(root:GetDescendants()) do
-            if not Eco.Active then return end
+            if not Eco.Active or not Alive then return end
             pcall(dimEffect, inst)
             count = count + 1
             if count % 400 == 0 then task.wait() end
@@ -2202,6 +2205,12 @@ do
     end
     Rejoin.run = doRejoin
 
+    connect(TeleportService.TeleportInitFailed, function(player, result, errorMessage)
+        if player == LocalPlayer then
+            warn(string.format("[Auto Great Droid] TeleportInitFailed (%s): %s", tostring(result), tostring(errorMessage)))
+        end
+    end)
+
     local function onDisconnected(reason)
         if not Rejoin.Enabled then return end
         warn("[Auto Great Droid] Disconnessione rilevata: " .. tostring(reason))
@@ -2292,7 +2301,6 @@ do
         end,
     })
 
-    -- Ripristino automatico dopo rientro
     task.spawn(function()
         if not canUseFiles() or not isfile(Rejoin.StateFile) then return end
         local ok, text = pcall(readfile, Rejoin.StateFile)
@@ -2850,13 +2858,11 @@ do
                 pcall(function() FarmRotLabel:Set(rotText) end)
 
                 local actionInst = char and resolve(char, "Status", "SkillAction")
-                local mobList = root and getBubbleMobRoots(root.Position) or {}
-                local anchorOn = bubbleAnchorPresent()
                 local lockInst = char and resolve(char, "Status", "LockedOn")
                 local lockName = (lockInst and lockInst.Value) and tostring(lockInst.Value) or "nessuno"
                 local bubbleText = string.format("Bolla: %s (ancora %s, mob %d) | lock: %s | SkillAction: %s | occupato: %s",
-                    (anchorOn or #mobList > 0) and "ATTIVA" or "no",
-                    anchorOn and "si" or "no", #mobList,
+                    Bubble.active and "ATTIVA" or "no",
+                    Bubble.anchor and "si" or "no", Bubble.mobCount,
                     lockName,
                     actionInst and tostring(actionInst.Value) or "?",
                     (CastState.busy or isCasting()) and "si" or "no")
@@ -3029,8 +3035,6 @@ do
     end
     markProgress()
 
-    -- Conta solo i mob che si possono davvero colpire: serve il corpo (HumanoidRootPart).
-    -- Un modello rimasto vuoto nel gioco (boss "sparito") NON e' un mob raggiungibile.
     local function anyReachableMob()
         local folder = getEventMobs()
         if not folder then
@@ -3134,7 +3138,6 @@ do
         end
     end
 
-    -- Tutti i testi/pulsanti visibili in PlayerGui e CoreGui: { [istanza] = testo }
     local function visibleItems()
         local items = {}
         local function scan(root)
@@ -3168,9 +3171,15 @@ do
         ["proceed"] = true, ["yes, leave"] = true, ["leave dungeon"] = true,
     }
 
-    local function isConfirmText(text)
-        local lower = string.lower(tostring(text))
+    local function cleanConfirmText(text)
+        local lower = string.lower(tostring(text or ""))
+        lower = string.gsub(lower, "<[^>]+>", "")
         lower = string.match(lower, "^%s*(.-)%s*$") or lower
+        return lower
+    end
+
+    local function isConfirmText(text)
+        local lower = cleanConfirmText(text)
         if lower == "" then
             return false
         end
@@ -3182,10 +3191,12 @@ do
             or string.match(lower, "^conferma") ~= nil
     end
 
-    -- DungeonLeave esiste e si vede solo dentro un dungeon
     local function leaveInfo()
         local gui = UiHelpers.mainGui and UiHelpers.mainGui()
         local exact = resolve(gui, "Frame", "Topbar", "RightFrame", "DungeonLeave")
+        if not exact and gui then
+            exact = gui:FindFirstChild("DungeonLeave", true)
+        end
         local shown = false
         if exact and UiHelpers.visible then
             local ok, visible = pcall(UiHelpers.visible, exact)
@@ -3194,14 +3205,25 @@ do
         return exact, shown
     end
 
-    -- Tre modi di "premere" un elemento: segnale del pulsante, mouse vero, tastiera
+    UiHelpers.inDungeon = function()
+        local _, shown = leaveInfo()
+        return shown
+    end
+
     local function mouseClick(target)
         if not VirtualInputManager or not target:IsA("GuiObject") then
             return false
         end
-        local position = target.AbsolutePosition
-        local size = target.AbsoluteSize
-        local screenGui = target:FindFirstAncestorWhichIsA("ScreenGui")
+        pcall(function()
+            local uis = game:GetService("UserInputService")
+            if uis.MouseBehavior == Enum.MouseBehavior.LockCenter then
+                uis.MouseBehavior = Enum.MouseBehavior.Default
+            end
+        end)
+        local button = (UiHelpers.findButton and UiHelpers.findButton(target)) or target
+        local position = button.AbsolutePosition
+        local size = button.AbsoluteSize
+        local screenGui = button:FindFirstAncestorWhichIsA("ScreenGui")
         local insetY = (screenGui and screenGui.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
         local x = position.X + size.X / 2
         local y = position.Y + size.Y / 2 + insetY
@@ -3213,7 +3235,7 @@ do
     end
 
     local function keyboardClick(target)
-        local button = findClickableButton(target)
+        local button = UiHelpers.findButton and UiHelpers.findButton(target) or nil
         if not button or not VirtualInputManager then
             return false
         end
@@ -3234,9 +3256,6 @@ do
         { name = "tastiera", run = keyboardClick },
     }
 
-    -- Trasforma un percorso scritto a mano in un'istanza. Accetta:
-    --   game:GetService("Players").LocalPlayer.PlayerGui.A.B["C"]   |   Players.NOME.PlayerGui.A.B
-    --   CoreGui.A.B   |   PlayerGui.A.B   |   MainGui.A.B (si parte da PlayerGui)
     local function resolvePathString(path)
         if type(path) ~= "string" then
             return nil
@@ -3273,7 +3292,6 @@ do
             end
         end
         if names[1] == "Players" and (root == nil or root == game or service == "Players") then
-            -- Players.NOME.PlayerGui... oppure (dopo GetService("Players")) LocalPlayer...
             if names[2] == "LocalPlayer" or names[2] ~= nil then
                 root = LocalPlayer
                 drop(2)
@@ -3302,7 +3320,6 @@ do
             end
         end
         if service == "Players" and root ~= LocalPlayer then
-            -- dopo game:GetService("Players") ci si aspetta LocalPlayer.xxx
             if names[1] == "LocalPlayer" then
                 root = LocalPlayer
                 drop(1)
@@ -3318,7 +3335,6 @@ do
         return node
     end
 
-    -- Conferma indicata dall'utente (percorso o testo). Ritorna l'istanza da premere, se c'e' ed e' visibile.
     local function customConfirm(items)
         local byPath = resolvePathString(StuckCfg.confirmPath)
         if byPath and byPath:IsA("GuiObject") then
@@ -3327,13 +3343,10 @@ do
                 return byPath, "percorso"
             end
         end
-        local wanted = string.lower(tostring(StuckCfg.confirmText or ""))
-        wanted = string.match(wanted, "^%s*(.-)%s*$") or wanted
+        local wanted = cleanConfirmText(StuckCfg.confirmText)
         if wanted ~= "" then
             for inst, text in pairs(items) do
-                local lower = string.lower(tostring(text))
-                lower = string.match(lower, "^%s*(.-)%s*$") or lower
-                if lower == wanted then
+                if cleanConfirmText(text) == wanted then
                     return inst, "testo"
                 end
             end
@@ -3341,7 +3354,6 @@ do
         return nil
     end
 
-    -- Esce dal dungeon. Ritorna (ok, stato): ok=false solo se ha provato e non ci e' riuscito.
     local function leaveDungeon(log)
         local function say(text)
             log[#log + 1] = text
@@ -3360,58 +3372,80 @@ do
 
         local before = visibleItems()
         local reported = {}
+        local triedConfirm = {}
+        local popupOpened = false
+
+        local function tryClickConfirm(target, label)
+            triedConfirm[target] = true
+            say(label)
+            for _, confirmMethod in ipairs(CLICK_METHODS) do
+                pcall(confirmMethod.run, target)
+                for _ = 1, 8 do
+                    task.wait(0.25)
+                    if left() then
+                        say("Uscita riuscita dopo la conferma (metodo " .. confirmMethod.name .. ").")
+                        return true
+                    end
+                end
+                say("  la conferma non ha funzionato con il metodo " .. confirmMethod.name)
+            end
+            return false
+        end
+
         for attempt, method in ipairs(CLICK_METHODS) do
-            say(string.format("Tentativo %d: click su DungeonLeave (metodo %s)", attempt, method.name))
-            pcall(method.run, leave)
+            if not popupOpened then
+                say(string.format("Tentativo %d: click su DungeonLeave (metodo %s)", attempt, method.name))
+                pcall(method.run, leave)
+            else
+                say(string.format("Tentativo %d: popup gia' aperto, non riclicco DungeonLeave", attempt))
+            end
+
             for _ = 1, 16 do
                 task.wait(0.25)
                 if left() then
                     say("Uscita riuscita.")
                     return true, "left"
                 end
+
                 local items = visibleItems()
                 local custom, how = customConfirm(items)
-                if custom then
-                    say("Conferma indicata da te trovata (" .. how .. "): " .. tostring(custom:GetFullName()))
-                    for _, confirmMethod in ipairs(CLICK_METHODS) do
-                        pcall(confirmMethod.run, custom)
-                        for _ = 1, 8 do
-                            task.wait(0.25)
-                            if left() then
-                                say("Uscita riuscita dopo la conferma (metodo " .. confirmMethod.name .. ").")
-                                return true, "left"
-                            end
-                        end
-                        say("  la conferma non ha funzionato con il metodo " .. confirmMethod.name)
+                if custom and not triedConfirm[custom] then
+                    popupOpened = true
+                    if tryClickConfirm(custom, "Conferma indicata da te trovata (" .. how .. "): " .. tostring(custom:GetFullName())) then
+                        return true, "left"
                     end
-                    -- Se la conferma personalizzata fallisce, NON usciamo: proviamo il rilevamento automatico
                     say("  -> Conferma personalizzata fallita, provo rilevamento automatico...")
                 end
+
+                local candidates = {}
                 for inst, text in pairs(items) do
                     if not before[inst] then
+                        popupOpened = true
                         if not reported[inst] then
                             reported[inst] = true
                             say(string.format("  elemento nuovo: %s | %s | testo: %s",
                                 tostring(inst.ClassName), tostring(inst:GetFullName()), string.sub(tostring(text), 1, 50)))
                         end
-                        if isConfirmText(text) then
-                            say("Conferma trovata: \"" .. tostring(text) .. "\"")
-                            for _, confirmMethod in ipairs(CLICK_METHODS) do
-                                pcall(confirmMethod.run, inst)
-                                for _ = 1, 8 do
-                                    task.wait(0.25)
-                                    if left() then
-                                        say("Uscita riuscita dopo la conferma (metodo " .. confirmMethod.name .. ").")
-                                        return true, "left"
-                                    end
-                                end
-                                say("  la conferma non ha funzionato con il metodo " .. confirmMethod.name)
-                            end
-                            -- Se anche l'automatico fallisce, continuiamo il loop (prossimo tentativo)
-                            say("  -> Conferma automatica fallita, riprovo...")
-                            break
+                        if not triedConfirm[inst] and isConfirmText(text) then
+                            local isClickable = (UiHelpers.findButton and UiHelpers.findButton(inst) ~= nil)
+                            candidates[#candidates + 1] = {
+                                inst = inst,
+                                text = text,
+                                priority = isClickable and 1 or 2,
+                            }
                         end
                     end
+                end
+
+                table.sort(candidates, function(a, b)
+                    return a.priority < b.priority
+                end)
+
+                for _, cand in ipairs(candidates) do
+                    if tryClickConfirm(cand.inst, "Conferma trovata: \"" .. tostring(cand.text) .. "\"") then
+                        return true, "left"
+                    end
+                    say("  -> Candidato fallito, passo al prossimo...")
                 end
             end
         end
@@ -3454,7 +3488,6 @@ do
         end)
     end
 
-    -- Strumento di diagnosi: elenca cio' che compare nella UI dopo che premi Leave
     StuckCfg.capture = function()
         task.spawn(function()
             local baseline = visibleItems()
@@ -3518,16 +3551,11 @@ do
                     markProgress()
                     return
                 end
-                if not FarmEnabled then
-                    StuckCfg.statusText = "Anti-blocco: acceso, ma FARM COMPLETO e' spento"
-                    markProgress()
-                    return
-                end
                 local now = os.clock()
                 local root = getRoot()
                 if not root or root ~= StuckCfg.lastRoot then
                     StuckCfg.lastRoot = root
-                    StuckCfg.lastBossPos = nil -- nuovo personaggio/mappa: la vecchia posizione non vale piu'
+                    StuckCfg.lastBossPos = nil
                     StuckCfg.statusText = "Anti-blocco: OK (personaggio appena apparso)"
                     markProgress()
                     return
@@ -3556,7 +3584,6 @@ do
                 end
                 local reward = UiHelpers.rewardCheck and UiHelpers.rewardCheck()
                 if (reward and UiHelpers.visible(reward)) or (UiHelpers.windowOpen and UiHelpers.windowOpen()) then
-                    -- un menu aperto conta come "vita" solo per 45 secondi: se resta aperto e non succede niente, e' un blocco
                     StuckCfg.uiSince = StuckCfg.uiSince or now
                     if now - StuckCfg.uiSince < 45 then
                         StuckCfg.statusText = "Anti-blocco: OK (menu dungeon o ricompense aperto)"
@@ -3580,19 +3607,21 @@ do
                     task.spawn(level1)
                 elseif StuckCfg.level < 2 and stuckFor >= StuckCfg.Level2 then
                     StuckCfg.level = 2
+                    StuckCfg.leaving = true
                     toast("Anti-blocco", "Ancora fermo: provo a uscire dal dungeon.")
                     task.spawn(function()
-                        if not level2() and StuckCfg.level < 3 then
+                        local ok = level2()
+                        StuckCfg.leaving = false
+                        if not ok and StuckCfg.level < 3 then
                             StuckCfg.level = 3
                             level3()
                         end
                     end)
-                elseif StuckCfg.level < 3 and stuckFor >= StuckCfg.Level3 then
+                elseif StuckCfg.level < 3 and not StuckCfg.leaving and stuckFor >= StuckCfg.Level3 then
                     StuckCfg.level = 3
                     toast("Anti-blocco", "Ancora fermo: rientro nel server.")
                     task.spawn(level3)
                 elseif StuckCfg.level >= 3 and stuckFor >= StuckCfg.Level3 + StuckCfg.RetryAfter then
-                    -- uscita e rientro non hanno funzionato: dopo un po' si riprova da capo
                     StuckCfg.level = 1
                     StuckCfg.lastProgress = now - StuckCfg.Level2 + 5
                     toast("Anti-blocco", "Ancora fermo dopo i tentativi: riprovo da capo.")
@@ -3671,6 +3700,7 @@ end
 local function stopAllFeatures()
     FarmEnabled = false
     EquipCfg.On = false
+    UiHelpers.farmBatchId = (UiHelpers.farmBatchId or 0) + 1
     for key in pairs(Running) do
         Running[key] = (Running[key] or 0) + 1
     end
@@ -3754,18 +3784,29 @@ do
             return
         end
         local counted = false
+        local conn = nil
         local function check()
-            if counted or not Alive then
+            if counted or not Alive or not inst.Parent then
+                if conn then
+                    conn:Disconnect()
+                    conn = nil
+                end
                 return
             end
             if isCurrencyShortage(inst.Text) then
                 counted = true
+                if conn then
+                    conn:Disconnect()
+                    conn = nil
+                end
                 registerHit(inst.Text)
             end
         end
         check()
-        task.delay(0.05, check)
-        inst:GetPropertyChangedSignal("Text"):Connect(check)
+        if not counted then
+            task.delay(0.05, check)
+            conn = inst:GetPropertyChangedSignal("Text"):Connect(check)
+        end
     end
 
     local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:FindFirstChild("PlayerGui")
@@ -3780,11 +3821,13 @@ end
 -- Arresto pulito (usato se rilanci lo script) e conferma di caricamento
 -- ---------------------------------------------------------------------
 GENV.__AutoGreatDroid = {
-    Version = "V21",
+    Version = "V22",
     Stop = function()
         Alive = false
         Rejoin.Enabled = false
         stopAllFeatures()
+        pcall(function() RunService:UnbindFromRenderStep("AutoAtomMaxCameraLock") end)
+        pcall(function() RunService:Set3dRenderingEnabled(true) end)
         for _, connection in ipairs(Janitor) do
             pcall(function()
                 connection:Disconnect()
@@ -3796,8 +3839,8 @@ GENV.__AutoGreatDroid = {
     end,
 }
 
-print("[Auto Great Droid] V21 caricato correttamente.")
-toast("Auto Great Droid", "V21 caricato correttamente.")
+print("[Auto Great Droid] V22 caricato correttamente.")
+toast("Auto Great Droid", "V22 caricato correttamente.")
 if not EquipCfg.verified then
     toast("Pacchetti ZAP bloccati", "Gioco aggiornato (versione " .. EquipCfg.version .. "): conferma il numero evento in Avanzate.")
 end
@@ -3820,7 +3863,6 @@ local function fail(message)
     pcall(function() if type(setclipboard) == "function" then setclipboard(message) end end)
 end
 
--- Controlla funzioni disponibili
 local hasLoadstring = type(loadstring) == "function" or type(load) == "function"
 local hasWritefile = type(writefile) == "function"
 local hasReadfile = type(readfile) == "function"
@@ -3837,7 +3879,6 @@ local compile = loadstring or load
 local chunk, compileError = compile(SOURCE, "=AutoGreatDroid")
 if not chunk then
     local errMsg = "ERRORE DI COMPILAZIONE: " .. tostring(compileError)
-    -- Se l'errore è per script troppo grande, suggerisci workaround
     if string.find(tostring(compileError), "too large") or string.find(tostring(compileError), "size") then
         errMsg = errMsg .. "\n\nScript troppo grande per Delta. Prova:\n1. Esegui direttamente il file salvato (AutoGreatDroid.lua)\n2. Usa un executor che supporta script grandi (Solara, Codex, etc.)"
     end
